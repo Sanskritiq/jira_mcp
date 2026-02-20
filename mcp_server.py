@@ -73,6 +73,108 @@ def safe_put(url, headers, auth, json_payload):
     except requests.exceptions.RequestException as e:
         print(f"[ERROR] PUT request to {url} failed: {e}")
         return {"error": str(e)}
+    
+@mcp.tool()
+def create_transcript_task(project_key: str, summary: str, description: str, task_category: str = "general"):
+    """Create a task from meeting transcript analysis - simple wrapper around create_issue
+    
+    Args:
+        project_key: The project key (e.g., 'TEST')
+        summary: Task title/summary
+        description: Task description
+        task_category: Category of task (action/decision/followup/general)
+    """
+    
+    # Create simple ADF formatted description
+    adf_description = {
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {
+                "type": "paragraph",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": description
+                    }
+                ]
+            }
+        ]
+    }
+    
+    # Add category prefix to summary for easy identification
+    category_prefixes = {
+        "action": "Action: ",
+        "decision": "Decision: ", 
+        "followup": "Follow-up: ",
+        "general": ""
+    }
+    
+    final_summary = category_prefixes.get(task_category, "") + summary
+    
+    # Use existing create_issue logic
+    url = f"{JIRA_URL}/rest/api/3/issue"
+    
+    payload = {
+        "fields": {
+            "project": {"key": project_key},
+            "summary": final_summary,
+            "description": adf_description,
+            "issuetype": {"name": "Task"}
+        }
+    }
+    
+    print(f"[DEBUG] Creating transcript task: {final_summary}")
+    return safe_post(
+        url,
+        headers={**jira_headers, "Content-Type": "application/json"},
+        auth=jira_auth,
+        json_payload=payload
+    )
+
+@mcp.tool()
+def create_bulk_transcript_tasks(project_key: str, tasks: List[Dict[str, str]]):
+    """Create multiple tasks from meeting transcript at once
+    
+    Args:
+        project_key: The project key (e.g., 'TEST')
+        tasks: List of task dictionaries with keys: summary, description, task_category
+               Example: [{"summary": "Research APIs", "description": "Look into options", "task_category": "action"}]
+    """
+    
+    results = []
+    
+    for task_data in tasks:
+        try:
+            result = create_transcript_task(
+                project_key=project_key,
+                summary=task_data.get('summary', 'Untitled Task'),
+                description=task_data.get('description', 'No description provided'),
+                task_category=task_data.get('task_category', 'general')
+            )
+            
+            results.append({
+                "summary": task_data.get('summary'),
+                "category": task_data.get('task_category'),
+                "result": result,
+                "status": "success" if "key" in result else "failed"
+            })
+            
+        except Exception as e:
+            results.append({
+                "summary": task_data.get('summary', 'Unknown'),
+                "category": task_data.get('task_category', 'unknown'),
+                "result": {"error": str(e)},
+                "status": "failed"
+            })
+    
+    return {
+        "total_tasks": len(tasks),
+        "successful": len([r for r in results if r["status"] == "success"]),
+        "failed": len([r for r in results if r["status"] == "failed"]),
+        "tasks": results
+    }
+
 
 @mcp.tool()
 def get_project_info(project_key: str):
